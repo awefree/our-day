@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:#131315;color:#e3e3e3;font:15px/1.25 'Google Sans',Roboto,Arial,sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column;padding:10px 8px 0;-webkit-user-select:none;user-select:none}
+h1{margin:0 4px 8px;font-size:clamp(28px,calc(var(--w,100vw)*.096),54px);line-height:1;font-weight:400;font-variant:small-caps;white-space:nowrap}
+nav{display:flex;gap:2px;justify-content:center;flex:none}
+button{font:500 13px 'Google Sans',Roboto,Arial,sans-serif;color:#8e9096;background:none;border:0;border-radius:8px;min-height:36px;padding:0 12px;cursor:pointer}
+button:focus-visible{outline:2px solid #8ab4f8}
+button.on{color:#e3e3e3}
+#bPlan.on{color:#8ab4f8}
+.warn{background:#8c1d18;border-radius:8px;padding:9px 12px;margin-bottom:8px;font-weight:600}
+#all{display:flex;flex-direction:column;gap:3px;margin-bottom:6px}
+#all:empty{display:none}
+#all a{padding:4px 10px;border-radius:6px;text-decoration:none;font-weight:500}
+main{flex:1;display:flex;gap:12px;min-height:0}
+#scroll{flex:1;overflow-y:auto;overflow-x:hidden}
+#day{position:relative}
+.hr{position:absolute;left:0;right:0;border-top:1px solid #353537}
+.ev,.tk{box-shadow:0 0 0 1px #131315;position:absolute;border-radius:7px;padding:3px 8px;overflow:hidden;line-height:1.2;cursor:pointer}
+.tk{background:#22262d;border:2px dashed #688ee1;touch-action:none;cursor:grab;padding:1px 7px}
+.tag{display:inline-block;background:#d5d8dd;color:#1b1c1f;border-radius:5px;padding:0 6px;margin-left:6px;font-size:.86em;font-weight:500}
+.done .t{text-decoration:line-through}.done{opacity:.55}.done .t::before{content:"✓ ";display:inline-block}
+.grip{position:absolute;width:44px;height:18px;z-index:3;cursor:ns-resize;touch-action:none}
+.grip::after{content:"";position:absolute;right:8px;bottom:4px;width:22px;height:4px;border-radius:2px;background:#8fb0ff;box-shadow:0 0 0 1px #131315}
+#now{position:absolute;left:0;right:0;border-top:3px solid #ff5a4f;pointer-events:none;z-index:4}
+#side{width:clamp(130px,34%,290px);display:flex;flex-direction:column}
+#side h2{margin:0 0 8px;font-size:15px;font-weight:500}
+#list{flex:1;overflow-y:auto}
+.li{background:#22262d;border:1px solid #454a53;border-radius:8px;padding:10px;margin-bottom:7px;cursor:grab;touch-action:pan-y}
+.none{color:#9a9ea6}
+#ghost{position:fixed;z-index:20;pointer-events:none;background:#2c3440;border:2px solid #fff;border-radius:8px;padding:6px 10px;box-shadow:0 8px 20px #000;overflow:hidden}
+#spot{position:absolute;border:2px solid #fff;border-radius:7px;background:#131315d9;pointer-events:none;z-index:5;padding:2px 8px;font-weight:600}
+#off{position:fixed;left:8px;right:8px;bottom:4px;z-index:15;background:#3a3f47;border:2px dashed #b9bec7;border-radius:12px;padding:16px;text-align:center;font-weight:600}
+#off.hit{background:#8c1d18;border-color:#fff}
+</style>
+</head>
+<body>
+<h1 id="date">Loading...</h1>
+<div id="warn" class="warn" role="alert" hidden></div>
+<div id="all"></div>
+<main>
+  <div id="scroll"><div id="day"></div></div>
+  <section id="side" hidden><h2>To do</h2><div id="list"></div></section>
+</main>
+<nav><button id="bToday">Today</button><button id="bTom">Tomorrow</button><button id="bPlan">Plan</button><button id="bRef" aria-label="Refresh">&#8635;</button></nav>
+<div id="probe" style="position:fixed;inset:0;z-index:-1;pointer-events:none"></div>
+<div id="off" hidden>Drop here to put it back on the list</div>
+<script>
+{
+const $ = id => document.getElementById(id);
+const SNAP = 15, FIRST = 6, LAST = 21;           // hours always shown; grows if something is earlier or later
+let S = null, planning = false, view = '', busy = 0, seq = 0, lastOk = Date.now(), problem = '', H = 50, top0 = FIRST, drag = null;
+
+const el = (cls, text) => { const e = document.createElement('div'); e.className = cls; if (text != null) e.textContent = text; return e; };
+const clock = m => (S && S.h24 ? String(Math.floor(m/60)).padStart(2,'0') : (Math.floor(m/60)+11)%12+1)+':'+String(m%60).padStart(2,'0');
+const call = (fn, ...args) => new Promise((ok, no) => google.script.run.withSuccessHandler(ok).withFailureHandler(no)[fn](...args));
+// Google softens colors in dark mode. These four are matched to the real thing, the rest are worked out the same way.
+const SOFT = {'#4285f4':'#688ee1','#c0ca33':'#bcc15b','#7cb342':'#87ad60','#d81b60':'#d75577'};
+function soft(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) hex = '#616161';
+  if (SOFT[hex.toLowerCase()]) return SOFT[hex.toLowerCase()];
+  const [r, g, b] = [1,3,5].map(i => parseInt(hex.slice(i, i+2), 16)/255), hi = Math.max(r,g,b), lo = Math.min(r,g,b), d = hi-lo, l = (hi+lo)/2;
+  const s = d ? d/(1-Math.abs(2*l-1)) : 0, h = !d ? 0 : hi === r ? ((g-b)/d+6)%6 : hi === g ? (b-r)/d+2 : (r-g)/d+4;
+  return `hsl(${Math.round(h*60)} ${Math.round(s*74)}% ${Math.round(Math.max(52, Math.min(70, l*100+9)))}%)`;
+}
+const paint = (e, hex) => { e.style.background = soft(hex); e.style.color = '#131315'; };
+const go = url => window.open(url, '_blank', 'noopener');
+
+/* ---------- loading ---------- */
+async function load(fn, arg) {
+  const mine = ++seq;
+  try {
+    const s = await call(fn || 'getState', arg == null ? view : arg);
+    if (mine !== seq || drag || busy) return;                // something newer is happening
+    S = s; lastOk = Date.now(); problem = ''; draw();
+  } catch (e) { if (mine === seq) { problem = 'Could not refresh. This may be out of date.'; warn(); } }
+}
+function warn() {
+  const w = [];
+  if (problem) w.push(problem);
+  else if (Date.now()-lastOk > 600000) w.push('Not updated in over 10 minutes. This may be out of date.');
+  if (S && S.calError) w.push('CALENDAR NOT LOADING. Appointments are missing here. '+S.calError);
+  if (S && S.todoError) w.push('Todoist is not loading. '+S.todoError);
+  $('warn').textContent = w.join(' '); $('warn').hidden = !w.length;
+}
+
+/* ---------- drawing ---------- */
+// Like Google: something that starts later sits on top, indented, so every title can be read.
+// Things that start at about the same time would cover each other's titles, so those split the width.
+const STEP = 22;                                             // px of indent
+function columns(items) {
+  const min = 20/H*60, near = 26/H*60;                       // 20px is the shortest block, 26px is one line of title
+  items.sort((a, b) => a.s-b.s || b.e-a.e);
+  items.forEach(x => { x.bot = Math.max(x.e, x.s+min); });
+  for (let i = 0; i < items.length;) {
+    const row = [items[i]];
+    while (i+row.length < items.length && items[i+row.length].s-items[i].s < near-.01 && items[i+row.length].s < items[i].bot-.01) row.push(items[i+row.length]);
+    const under = items.slice(0, i).filter(y => y.bot > items[i].s+.01), lvl = under.length ? Math.max(...under.map(y => y.lvl))+1 : 0;
+    row.forEach((x, k) => { x.lvl = lvl; x.col = k; x.n = row.length; });
+    i += row.length;
+  }
+}
+function put(e, x) {
+  const h = Math.max(20, (x.e-x.s)/60*H-2), room = `(100% - ${x.lvl*STEP}px)`;
+  e.style.top = (x.s/60-top0)*H+1+'px'; e.style.height = h+'px';
+  e.style.left = `calc(${x.lvl*STEP}px + ${room} * ${x.col/x.n})`; e.style.width = `calc(${room} / ${x.n} - 2px)`;
+  e.style.fontSize = h < 24 ? '13px' : '15px';
+  if (h < 34) { e.classList.add('short'); e.style.whiteSpace = 'nowrap'; e.style.paddingTop = 0; e.style.lineHeight = h-(e.classList.contains('tk')?4:0)+'px'; }
+}
+function name(e, t) { const s = document.createElement('span'); s.className = 't'; s.textContent = t.title; e.append(s); for (const l of t.labels||[]) { const g = document.createElement('span'); g.className = 'tag'; g.textContent = l; e.append(g); } }
+
+function draw() {
+  if (!S) return;
+  const [y, m, d] = S.date.split('-').map(Number);
+  $('date').textContent = new Date(y, m-1, d).toLocaleDateString('en-US', {weekday:'long'})+' '+m+'/'+d;
+  $('bToday').classList.toggle('on', S.date === S.today); $('bTom').classList.toggle('on', S.date === S.tomorrow);
+  $('bPlan').classList.toggle('on', planning); $('bPlan').textContent = planning ? 'Done' : 'Plan';
+  $('side').hidden = !planning; warn();
+  $('all').replaceChildren(...S.allDay.map(x => { const a = document.createElement('a'); a.textContent = x.title; a.href = x.link; a.target = '_blank'; a.rel = 'noopener'; paint(a, x.color); return a; }));
+
+  const items = S.events.map(x => ({...x, ev:1})).concat(S.plan.map(x => ({...x})));
+  top0 = Math.min(FIRST, ...items.map(x => Math.floor(x.s/60)));
+  const bot = Math.min(24, Math.max(LAST, ...items.map(x => Math.ceil(x.e/60))));
+  H = Math.max(38, Math.floor(($('scroll').clientHeight-4)/(bot-top0)));
+  columns(items);
+  const box = $('day'); box.replaceChildren(); box.style.height = (bot-top0)*H+2+'px';
+  for (let h = top0; h < bot; h++) { const r = el('hr'); r.style.top = (h-top0)*H+'px'; box.append(r); }
+  for (const x of items) {
+    const e = el(x.ev ? 'ev' : 'tk'+(x.done?' done':''));
+    if (x.ev) { e.append(clock(x.s)+' '+x.title); paint(e, x.color); e.onclick = () => go(x.link); }
+    else { name(e, x); e.dataset.id = x.id; }
+    e.title = clock(x.s)+'-'+clock(x.e)+' '+x.title+((x.labels||[]).length ? ' ('+x.labels.join(', ')+')' : '');
+    put(e, x); box.append(e);
+    if (!x.ev) {                                             // resize handle, kept on top so nothing can cover it
+      const g = el('grip'); g.dataset.id = x.id; box.append(g);
+      g.style.top = parseFloat(e.style.top)+parseFloat(e.style.height)-15+'px';
+      g.style.left = `calc(${e.style.left.slice(5,-1)} + ${e.style.width.slice(5,-1)} - 44px)`;
+    }
+  }
+  now();
+  const on = new Set(S.plan.map(x => x.id)), rest = S.list.filter(t => !on.has(t.id));
+  $('list').replaceChildren(...(rest.length ? rest.map(t => { const e = el('li'); name(e, t); e.dataset.id = t.id; return e; }) : [el('none', S.todoError ? 'Not loading.' : 'Nothing left on the list.')]));
+}
+function now() {
+  const old = $('now'); if (old) old.remove();
+  const t = new Date(), k = t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');
+  if (!S || S.date !== k) return;
+  const n = document.createElement('div'); n.id = 'now'; n.style.top = ((t.getHours()*60+t.getMinutes())/60-top0)*H+'px'; $('day').append(n);
+}
+
+/* ---------- dragging ---------- */
+async function save(fn, ...args) {                           // the screen has already changed; put it back if saving fails
+  busy++; seq++;
+  try { await call(fn, ...args); problem = ''; }
+  catch (e) { problem = 'That change did not save. Try again.'; warn(); }
+  busy--; if (!busy) load();
+}
+document.addEventListener('pointerdown', e => {
+  if (e.button || drag || !S) return;
+  const hit = e.target.closest('.li,.tk,.grip'); if (!hit) return;
+  const size = hit.classList.contains('grip'), box = size ? [...document.querySelectorAll('.tk')].find(x => x.dataset.id === hit.dataset.id) : hit;
+  const placed = box.classList.contains('tk'), t = (placed ? S.plan : S.list).find(x => x.id === box.dataset.id); if (!t) return;
+  const r = box.getBoundingClientRect();
+  drag = {t, box, placed, size, id: e.pointerId, x: e.clientX, y: e.clientY, dx: e.clientX-r.left, dy: e.clientY-r.top, w: r.width, h: r.height, len: placed ? t.e-t.s : 60, on: false};
+});
+document.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const g = drag;
+  if (!g.on) {
+    if (Math.hypot(e.clientX-g.x, e.clientY-g.y) < 7) return;
+    g.on = true;
+    if (!g.size) {
+      g.ghost = el(''); g.ghost.id = 'ghost'; name(g.ghost, g.t); g.ghost.style.width = Math.min(g.w, 260)+'px'; document.body.append(g.ghost);
+      g.dx = Math.min(g.dx, 200); if (!g.placed) g.dy = Math.min(g.dy, 20);
+      $('off').hidden = !g.placed;
+    }
+    g.box.style.opacity = g.size ? 1 : .35;
+    g.spot = el(''); g.spot.id = 'spot'; $('day').append(g.spot);
+  }
+  e.preventDefault();
+  const area = $('scroll').getBoundingClientRect(), d = $('day').getBoundingClientRect();
+  if (e.clientY > area.bottom-24) $('scroll').scrollTop += 8; else if (e.clientY < area.top+24) $('scroll').scrollTop -= 8;
+  const at = py => Math.round(((py-d.top)/H+top0)*60/SNAP)*SNAP;
+  if (g.size) { g.s = g.t.s; g.e = Math.min(1440, Math.max(g.s+SNAP, at(e.clientY))); }
+  else {
+    g.ghost.style.left = e.clientX-g.dx+'px'; g.ghost.style.top = e.clientY-g.dy+'px';
+    const o = $('off').getBoundingClientRect(); g.away = g.placed && e.clientY >= o.top;
+    $('off').classList.toggle('hit', g.away);
+    const inside = !g.away && e.clientX > area.left && e.clientX < area.right && e.clientY > area.top && e.clientY < area.bottom;
+    g.s = inside ? Math.max(0, Math.min(1440-g.len, at(e.clientY-g.dy))) : null; g.e = g.s+g.len;
+  }
+  g.spot.hidden = g.s == null;
+  if (g.s != null) { g.spot.style.cssText = `top:${(g.s/60-top0)*H}px;height:${Math.max(20,(g.e-g.s)/60*H)}px;left:0;right:2px`; g.spot.textContent = clock(g.s)+' to '+clock(g.e); }
+}, {passive:false});
+function drop(e, cancel) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const g = drag; drag = null; $('off').hidden = true; $('off').classList.remove('hit');
+  if (g.ghost) g.ghost.remove(); if (g.spot) g.spot.remove(); g.box.style.opacity = '';
+  if (cancel) return;
+  if (!g.on) { go('https://app.todoist.com/app/task/'+encodeURIComponent(g.t.id)); return; }
+  if (g.away) { S.plan = S.plan.filter(x => x.id !== g.t.id); draw(); save('removeTask', S.date, g.t.id); }
+  else if (g.s != null) {
+    const n = {id:g.t.id, title:g.t.title, labels:g.t.labels, s:g.s, e:g.e, done:g.t.done};
+    S.plan = S.plan.filter(x => x.id !== n.id).concat(n); draw(); save('placeTask', S.date, n);
+  }
+}
+document.addEventListener('pointerup', e => drop(e));
+document.addEventListener('pointercancel', e => drop(e, true));
+document.addEventListener('contextmenu', e => { if (drag) e.preventDefault(); });
+
+/* ---------- buttons ---------- */
+$('bToday').onclick = () => { if (S) { planning = false; draw(); load('showDay', S.today); } };
+$('bTom').onclick = () => { if (S) { planning = true; draw(); load('showDay', S.tomorrow); } };
+$('bPlan').onclick = () => { planning = !planning; draw(); };
+$('bRef').onclick = () => { $('date').textContent = 'Checking...'; load().then(draw); };
+addEventListener('resize', () => { if (!drag) draw(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+setInterval(() => { if (!drag && !busy && !document.hidden) load(); }, 120000);
+setInterval(() => { if (!drag) { now(); warn(); } }, 30000);
+// Google's wrapper can be wider than a narrow tile. Fit the board to the part that can actually be seen.
+const fit = new IntersectionObserver(([x]) => {
+  const w = x.intersectionRect.width, h = x.intersectionRect.height;
+  if (!w || !h) return;
+  const W = w < innerWidth-1 ? Math.floor(w)+'px' : '', K = h < innerHeight-1 ? Math.floor(h)+'px' : '';
+  if (document.body.style.width === W && document.body.style.height === K) return;
+  document.body.style.width = W; document.body.style.height = K; document.body.style.setProperty('--w', w+'px');
+  if (!drag) draw();
+}, {threshold: Array.from({length:101}, (_, i) => i/100)});
+fit.observe($('probe'));
+
+load();
+}
+</script>
+</body>
+</html>
