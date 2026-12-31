@@ -6,9 +6,13 @@
 <style>
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:#444746;border-radius:4px}
+::-webkit-scrollbar-button{display:none}
 html,body{height:100%;margin:0;background:#131315;color:#e3e3e3;font:15px/1.25 'Google Sans',Roboto,Arial,sans-serif;overflow:hidden}
-body{display:flex;flex-direction:column;padding:10px 8px 0;-webkit-user-select:none;user-select:none}
-h1{margin:0 4px 8px;font-size:clamp(28px,calc(var(--w,100vw)*.096),54px);line-height:1;font-weight:400;font-variant:small-caps;white-space:nowrap}
+body{display:flex;flex-direction:column;padding:8px 5px 0;-webkit-user-select:none;user-select:none}
+h1{margin:0 2px 6px;font-size:36px;line-height:1;font-weight:400;font-variant:small-caps;white-space:nowrap}
 nav{display:flex;gap:2px;justify-content:center;flex:none}
 button{font:500 13px 'Google Sans',Roboto,Arial,sans-serif;color:#8e9096;background:none;border:0;border-radius:8px;min-height:36px;padding:0 12px;cursor:pointer}
 button:focus-visible{outline:2px solid #8ab4f8}
@@ -22,8 +26,8 @@ main{flex:1;display:flex;gap:12px;min-height:0}
 #scroll{flex:1;overflow-y:auto;overflow-x:hidden}
 #day{position:relative}
 .hr{position:absolute;left:0;right:0;border-top:1px solid #353537}
-.ev,.tk{box-shadow:0 0 0 1px #131315;position:absolute;border-radius:7px;padding:3px 8px;overflow:hidden;line-height:1.2;cursor:pointer}
-.tk{background:#22262d;border:2px dashed #688ee1;touch-action:none;cursor:grab;padding:1px 7px}
+.ev,.tk{box-shadow:0 0 0 1px #131315;position:absolute;border-radius:7px;padding:3px 1px 3px 6px;overflow:hidden;line-height:1.2;cursor:pointer}
+.tk{background:#22262d;border:2px dashed #688ee1;touch-action:none;cursor:grab;padding:1px 0 1px 5px}
 .tag{display:inline-block;background:#d5d8dd;color:#1b1c1f;border-radius:5px;padding:0 6px;margin-left:6px;font-size:.86em;font-weight:500}
 .done .t{text-decoration:line-through}.done{opacity:.55}.done .t::before{content:"✓ ";display:inline-block}
 .grip{position:absolute;width:44px;height:18px;z-index:3;cursor:ns-resize;touch-action:none}
@@ -73,18 +77,45 @@ const paint = (e, hex) => { e.style.background = soft(hex); e.style.color = '#13
 const go = url => window.open(url, '_blank', 'noopener');
 
 /* ---------- loading ---------- */
-async function load(fn, arg) {
+const days = {}; let aheadAt = 0;                           // both days are kept ready, so switching is instant
+async function ahead() {
+  if (Date.now()-aheadAt < 600000) return; aheadAt = Date.now();
+  const other = S.date === S.today ? S.tomorrow : S.today;
+  try { const s = await call('getState', other); if (!S || S.date !== other) days[other] = s; } catch (e) { aheadAt = 0; }
+}
+function flip(day, plan) {
+  planning = plan;
+  if (days[day]) S = Object.assign(days[day], {today:S.today, tomorrow:S.tomorrow});
+  else S = {date:day, today:S.today, tomorrow:S.tomorrow, h24:S.h24, events:[], allDay:[], plan:[], list:[], wait:true};
+  want = day; draw(); if (!flipping) send();
+}
+let want = '', flipping = false;
+async function send() {                                      // one day change at a time, and the last tap wins
+  flipping = true; let s = null, mine = 0;
+  while (want) {
+    const day = want; want = ''; mine = ++seq;
+    try { s = await call('showDay', day); }
+    catch (e) { s = null; if (!want) { problem = 'Could not refresh. This may be out of date.'; warn(); } }
+  }
+  flipping = false;
+  if (!s) return;
+  if (mine === seq && !drag && !busy) { S = s; days[s.date] = s; lastOk = Date.now(); problem = ''; draw(); ahead(); }
+  else if (!busy) load();                                    // something was moved meanwhile, so ask again
+}
+async function load() {
+  if (flipping) return;                                      // the day change brings fresh information itself
   const mine = ++seq;
   try {
-    const s = await call(fn || 'getState', arg == null ? view : arg);
+    const s = await call('getState', view);
     if (mine !== seq || drag || busy) return;                // something newer is happening
-    S = s; lastOk = Date.now(); problem = ''; draw();
+    S = s; days[s.date] = s; lastOk = Date.now(); problem = ''; draw(); ahead();
   } catch (e) { if (mine === seq) { problem = 'Could not refresh. This may be out of date.'; warn(); } }
 }
 function warn() {
   const w = [];
   if (problem) w.push(problem);
   else if (Date.now()-lastOk > 600000) w.push('Not updated in over 10 minutes. This may be out of date.');
+  if (S && S.wait && !problem) { $('warn').hidden = true; return; }
   if (S && S.calError) w.push('CALENDAR NOT LOADING. Appointments are missing here. '+S.calError);
   if (S && S.todoError) w.push('Todoist is not loading. '+S.todoError);
   $('warn').textContent = w.join(' '); $('warn').hidden = !w.length;
@@ -109,16 +140,22 @@ function columns(items) {
 function put(e, x) {
   const h = Math.max(20, (x.e-x.s)/60*H-2), room = `(100% - ${x.lvl*STEP}px)`;
   e.style.top = (x.s/60-top0)*H+1+'px'; e.style.height = h+'px';
-  e.style.left = `calc(${x.lvl*STEP}px + ${room} * ${x.col/x.n})`; e.style.width = `calc(${room} / ${x.n} - 2px)`;
+  e.style.left = `calc(${x.lvl*STEP}px + ${room} * ${x.col/x.n})`; e.style.width = `calc(${room} / ${x.n} - 1px)`;
   e.style.fontSize = h < 24 ? '13px' : '15px';
   if (h < 34) { e.classList.add('short'); e.style.whiteSpace = 'nowrap'; e.style.paddingTop = 0; e.style.lineHeight = h-(e.classList.contains('tk')?4:0)+'px'; }
 }
 function name(e, t) { const s = document.createElement('span'); s.className = 't'; s.textContent = t.title; e.append(s); for (const l of t.labels||[]) { const g = document.createElement('span'); g.className = 'tag'; g.textContent = l; e.append(g); } }
 
+function fitTitle() {                                        // as wide as the window, but never more than a sixth of its height
+  const h = $('date'), r = document.createRange(); r.selectNodeContents(h);
+  h.style.fontSize = '100px';
+  h.style.fontSize = Math.floor(Math.min((h.clientWidth-1)/r.getBoundingClientRect().width*100, document.body.clientHeight/6))+'px';
+}
+document.fonts.ready.then(() => draw());
 function draw() {
   if (!S) return;
   const [y, m, d] = S.date.split('-').map(Number);
-  $('date').textContent = new Date(y, m-1, d).toLocaleDateString('en-US', {weekday:'long'})+' '+m+'/'+d;
+  $('date').textContent = new Date(y, m-1, d).toLocaleDateString('en-US', {weekday:'long'})+' '+m+'/'+d; fitTitle();
   $('bToday').classList.toggle('on', S.date === S.today); $('bTom').classList.toggle('on', S.date === S.tomorrow);
   $('bPlan').classList.toggle('on', planning); $('bPlan').textContent = planning ? 'Done' : 'Plan';
   $('side').hidden = !planning; warn();
@@ -143,9 +180,10 @@ function draw() {
       g.style.left = `calc(${e.style.left.slice(5,-1)} + ${e.style.width.slice(5,-1)} - 44px)`;
     }
   }
+  if (S.wait) box.append(el('none', 'Loading the day...'));
   now();
   const on = new Set(S.plan.map(x => x.id)), rest = S.list.filter(t => !on.has(t.id));
-  $('list').replaceChildren(...(rest.length ? rest.map(t => { const e = el('li'); name(e, t); e.dataset.id = t.id; return e; }) : [el('none', S.todoError ? 'Not loading.' : 'Nothing left on the list.')]));
+  $('list').replaceChildren(...(rest.length ? rest.map(t => { const e = el('li'); name(e, t); e.dataset.id = t.id; return e; }) : [el('none', S.wait ? 'Loading...' : S.todoError ? 'Not loading.' : 'Nothing left on the list.')]));
 }
 function now() {
   const old = $('now'); if (old) old.remove();
@@ -162,7 +200,7 @@ async function save(fn, ...args) {                           // the screen has a
   busy--; if (!busy) load();
 }
 document.addEventListener('pointerdown', e => {
-  if (e.button || drag || !S) return;
+  if (e.button || drag || !S || S.wait) return;
   const hit = e.target.closest('.li,.tk,.grip'); if (!hit) return;
   const size = hit.classList.contains('grip'), box = size ? [...document.querySelectorAll('.tk')].find(x => x.dataset.id === hit.dataset.id) : hit;
   const placed = box.classList.contains('tk'), t = (placed ? S.plan : S.list).find(x => x.id === box.dataset.id); if (!t) return;
@@ -196,7 +234,7 @@ document.addEventListener('pointermove', e => {
     g.s = inside ? Math.max(0, Math.min(1440-g.len, at(e.clientY-g.dy))) : null; g.e = g.s+g.len;
   }
   g.spot.hidden = g.s == null;
-  if (g.s != null) { g.spot.style.cssText = `top:${(g.s/60-top0)*H}px;height:${Math.max(20,(g.e-g.s)/60*H)}px;left:0;right:2px`; g.spot.textContent = clock(g.s)+' to '+clock(g.e); }
+  if (g.s != null) { g.spot.style.cssText = `top:${(g.s/60-top0)*H}px;height:${Math.max(20,(g.e-g.s)/60*H)}px;left:0;right:1px`; g.spot.textContent = clock(g.s)+' to '+clock(g.e); }
 }, {passive:false});
 function drop(e, cancel) {
   if (!drag || e.pointerId !== drag.id) return;
@@ -215,8 +253,8 @@ document.addEventListener('pointercancel', e => drop(e, true));
 document.addEventListener('contextmenu', e => { if (drag) e.preventDefault(); });
 
 /* ---------- buttons ---------- */
-$('bToday').onclick = () => { if (S) { planning = false; draw(); load('showDay', S.today); } };
-$('bTom').onclick = () => { if (S) { planning = true; draw(); load('showDay', S.tomorrow); } };
+$('bToday').onclick = () => { if (S) flip(S.today, false); };
+$('bTom').onclick = () => { if (S) flip(S.tomorrow, true); };
 $('bPlan').onclick = () => { planning = !planning; draw(); };
 $('bRef').onclick = () => { $('date').textContent = 'Checking...'; load().then(draw); };
 addEventListener('resize', () => { if (!drag) draw(); });
@@ -229,7 +267,7 @@ const fit = new IntersectionObserver(([x]) => {
   if (!w || !h) return;
   const W = w < innerWidth-1 ? Math.floor(w)+'px' : '', K = h < innerHeight-1 ? Math.floor(h)+'px' : '';
   if (document.body.style.width === W && document.body.style.height === K) return;
-  document.body.style.width = W; document.body.style.height = K; document.body.style.setProperty('--w', w+'px');
+  document.body.style.width = W; document.body.style.height = K;
   if (!drag) draw();
 }, {threshold: Array.from({length:101}, (_, i) => i/100)});
 fit.observe($('probe'));
