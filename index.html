@@ -6,15 +6,13 @@
 <style>
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
-::-webkit-scrollbar{width:8px;height:8px}
-::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
-::-webkit-scrollbar-thumb{background:#444746;border-radius:4px}
-::-webkit-scrollbar-button{display:none}
+*{scrollbar-width:none}
+::-webkit-scrollbar{display:none}
 html,body{height:100%;margin:0;background:#131315;color:#e3e3e3;font:15px/1.25 'Google Sans',Roboto,Arial,sans-serif;overflow:hidden}
 body{display:flex;flex-direction:column;padding:8px 5px 0;-webkit-user-select:none;user-select:none}
 h1{margin:0 2px 6px;font-size:36px;line-height:1;font-weight:400;font-variant:small-caps;white-space:nowrap}
-nav{display:flex;gap:2px;justify-content:center;flex:none}
-button{font:500 13px 'Google Sans',Roboto,Arial,sans-serif;color:#8e9096;background:none;border:0;border-radius:8px;min-height:36px;padding:0 12px;cursor:pointer}
+nav{display:flex;justify-content:center;flex:none;font-size:13px;white-space:nowrap}
+button{font:500 1em 'Google Sans',Roboto,Arial,sans-serif;flex:none;color:#8e9096;background:none;border:0;border-radius:8px;min-height:2.75em;padding:0 .95em;cursor:pointer}
 button:focus-visible{outline:2px solid #8ab4f8}
 button.on{color:#e3e3e3}
 #bPlan.on{color:#8ab4f8}
@@ -23,7 +21,7 @@ button.on{color:#e3e3e3}
 #all:empty{display:none}
 #all a{padding:4px 10px;border-radius:6px;text-decoration:none;font-weight:500}
 main{flex:1;display:flex;gap:12px;min-height:0}
-#scroll{flex:1;overflow-y:auto;overflow-x:hidden}
+#scroll{cursor:grab;flex:1;overflow-y:auto;overflow-x:hidden}
 #day{position:relative}
 .hr{position:absolute;left:0;right:0;border-top:1px solid #353537}
 .ev,.tk{box-shadow:0 0 0 1px #131315;position:absolute;border-radius:7px;padding:3px 1px 3px 6px;overflow:hidden;line-height:1.2;cursor:pointer}
@@ -33,7 +31,9 @@ main{flex:1;display:flex;gap:12px;min-height:0}
 .grip{position:absolute;width:44px;height:18px;z-index:3;cursor:ns-resize;touch-action:none}
 .grip::after{content:"";position:absolute;right:8px;bottom:4px;width:22px;height:4px;border-radius:2px;background:#8fb0ff;box-shadow:0 0 0 1px #131315}
 #now{position:absolute;left:0;right:0;border-top:3px solid #ff5a4f;pointer-events:none;z-index:4}
-#side{width:clamp(130px,34%,290px);display:flex;flex-direction:column}
+#side{width:clamp(min(130px,45%),34%,290px);display:flex;flex-direction:column}
+#side{position:relative}
+#more{position:absolute;right:6px;bottom:6px;width:1.7em;height:1.7em;border-radius:50%;background:#e3e3e3;color:#131315;display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 0 0 2px #131315}
 #side h2{margin:0 0 8px;font-size:15px;font-weight:500}
 #list{flex:1;overflow-y:auto}
 .li{background:#22262d;border:1px solid #454a53;border-radius:8px;padding:10px;margin-bottom:7px;cursor:grab;touch-action:pan-y}
@@ -50,7 +50,7 @@ main{flex:1;display:flex;gap:12px;min-height:0}
 <div id="all"></div>
 <main>
   <div id="scroll"><div id="day"></div></div>
-  <section id="side" hidden><h2>To do</h2><div id="list"></div></section>
+  <section id="side" hidden><h2>To do</h2><div id="list"></div><div id="more" aria-hidden="true" hidden>&#8595;</div></section>
 </main>
 <nav><button id="bToday">Today</button><button id="bTom">Tomorrow</button><button id="bPlan">Plan</button><button id="bRef" aria-label="Refresh">&#8635;</button></nav>
 <div id="probe" style="position:fixed;inset:0;z-index:-1;pointer-events:none"></div>
@@ -151,13 +151,18 @@ function fitTitle() {                                        // as wide as the w
   h.style.fontSize = '100px';
   h.style.fontSize = Math.floor(Math.min((h.clientWidth-1)/r.getBoundingClientRect().width*100, document.body.clientHeight/6))+'px';
 }
+function fitNav() {                                          // the bottom words shrink to fit too, but stay small when there is room
+  const n = document.querySelector('nav'); n.style.fontSize = '100px';
+  const w = [...n.children].reduce((a, b) => a+b.getBoundingClientRect().width, 0);
+  n.style.fontSize = Math.floor(Math.min(13, (n.clientWidth-1)/w*100)*10)/10+'px';
+}
 document.fonts.ready.then(() => draw());
 function draw() {
   if (!S) return;
   const [y, m, d] = S.date.split('-').map(Number);
   $('date').textContent = new Date(y, m-1, d).toLocaleDateString('en-US', {weekday:'long'})+' '+m+'/'+d; fitTitle();
   $('bToday').classList.toggle('on', S.date === S.today); $('bTom').classList.toggle('on', S.date === S.tomorrow);
-  $('bPlan').classList.toggle('on', planning); $('bPlan').textContent = planning ? 'Done' : 'Plan';
+  $('bPlan').classList.toggle('on', planning); $('bPlan').textContent = planning ? 'Done' : 'Plan'; fitNav();
   $('side').hidden = !planning; warn();
   $('all').replaceChildren(...S.allDay.map(x => { const a = document.createElement('a'); a.textContent = x.title; a.href = x.link; a.target = '_blank'; a.rel = 'noopener'; paint(a, x.color); return a; }));
 
@@ -182,8 +187,20 @@ function draw() {
   }
   if (S.wait) box.append(el('none', 'Loading the day...'));
   now();
-  const on = new Set(S.plan.map(x => x.id)), rest = S.list.filter(t => !on.has(t.id));
-  $('list').replaceChildren(...(rest.length ? rest.map(t => { const e = el('li'); name(e, t); e.dataset.id = t.id; return e; }) : [el('none', S.wait ? 'Loading...' : S.todoError ? 'Not loading.' : 'Nothing left on the list.')]));
+  rest();
+  const on = new Set(S.plan.map(x => x.id)), left = S.list.filter(t => !on.has(t.id));
+  $('list').replaceChildren(...(left.length ? left.map(t => { const e = el('li'); name(e, t); e.dataset.id = t.id; return e; }) : [el('none', S.wait ? 'Loading...' : S.todoError ? 'Not loading.' : 'Nothing left on the list.')]));
+  more();
+}
+function more() { const l = $('list'); $('more').hidden = l.scrollHeight-l.clientHeight-l.scrollTop < 4; }
+// The day rests at the top. It only moves down as far as it takes to keep the red line in frame.
+let touched = 0, restDay = '';
+function rest() {
+  if (!S || drag || pan) return;
+  if (restDay === S.date && Date.now()-touched < 120000) return;   // somebody scrolled in the last two minutes
+  restDay = S.date;
+  const n = $('now'), c = $('scroll'), y = n ? Math.min(parseFloat(n.style.top)+12, $('day').offsetHeight) : 0;
+  c.scrollTop = Math.max(0, y-c.clientHeight);
 }
 function now() {
   const old = $('now'); if (old) old.remove();
@@ -252,6 +269,24 @@ document.addEventListener('pointerup', e => drop(e));
 document.addEventListener('pointercancel', e => drop(e, true));
 document.addEventListener('contextmenu', e => { if (drag) e.preventDefault(); });
 
+// Grab the day (or the space around the list) with the mouse to scroll it. Fingers and the touchpad already scroll by themselves.
+let pan = null, panned = false;
+$('list').addEventListener('scroll', more);
+for (const k of ['wheel','pointerdown','touchmove','keydown']) document.addEventListener(k, e => { if (k === 'keydown' || e.target.closest('#scroll,#side')) touched = Date.now(); }, {passive:true});
+document.addEventListener('pointerdown', e => {
+  panned = false;
+  if (e.button || e.pointerType !== 'mouse' || drag) return;
+  const box = e.target.closest('#scroll,#list'); if (box) pan = {box, y: e.clientY, top: box.scrollTop};
+});
+document.addEventListener('pointermove', e => {
+  if (!pan) return;
+  if (!(e.buttons & 1)) { pan = null; return; }              // let go outside the board
+  if (!panned && Math.abs(e.clientY-pan.y) < 7) return;
+  panned = true; pan.box.scrollTop = pan.top-(e.clientY-pan.y);
+});
+document.addEventListener('pointerup', () => { pan = null; });
+document.addEventListener('click', e => { if (panned) { panned = false; e.stopPropagation(); e.preventDefault(); } }, true);
+
 /* ---------- buttons ---------- */
 $('bToday').onclick = () => { if (S) flip(S.today, false); };
 $('bTom').onclick = () => { if (S) flip(S.tomorrow, true); };
@@ -260,7 +295,7 @@ $('bRef').onclick = () => { $('date').textContent = 'Checking...'; load().then(d
 addEventListener('resize', () => { if (!drag) draw(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 setInterval(() => { if (!drag && !busy && !document.hidden) load(); }, 120000);
-setInterval(() => { if (!drag) { now(); warn(); } }, 30000);
+setInterval(() => { if (!drag) { now(); rest(); warn(); } }, 30000);
 // Google's wrapper can be wider than a narrow tile. Fit the board to the part that can actually be seen.
 const fit = new IntersectionObserver(([x]) => {
   const w = x.intersectionRect.width, h = x.intersectionRect.height;
