@@ -10,16 +10,14 @@
 ::-webkit-scrollbar{display:none}
 html,body{height:100%;margin:0;background:#1b1b1b;color:#e3e3e3;font:15px/1.25 'Google Sans',Roboto,Arial,sans-serif;overflow:hidden}
 body{display:flex;flex-direction:column;padding:8px 4px 0;-webkit-user-select:none;user-select:none}
-h1{margin:0 2px 6px;font-size:36px;line-height:1;font-weight:400;font-variant:small-caps;white-space:nowrap}
+h1,#time{margin:0 2px 2px;font-size:36px;line-height:1;font-weight:400;font-variant:small-caps;white-space:nowrap}
+#time{margin-bottom:6px;flex:none}
 nav{display:flex;justify-content:center;flex:none;font-size:13px;white-space:nowrap}
 button{font:500 1em 'Google Sans',Roboto,Arial,sans-serif;flex:none;color:#8e9096;background:none;border:0;border-radius:8px;min-height:2.75em;padding:0 .95em;cursor:pointer}
 button:focus-visible{outline:2px solid #8ab4f8}
 button.on{color:#e3e3e3}
 #bPlan.on{color:#8ab4f8}
 .warn{background:#8c1d18;border-radius:8px;padding:9px 12px;margin-bottom:8px;font-weight:600}
-#all{display:flex;flex-direction:column;gap:3px;margin-bottom:6px}
-#all:empty{display:none}
-#all a{padding:4px 10px;border-radius:6px;text-decoration:none;font-weight:500}
 main{flex:1;display:flex;gap:6px;min-height:0}
 #scroll,#side{background:#131315;border-radius:14px}
 #scroll{cursor:grab;flex:1;overflow-y:auto;overflow-x:hidden}
@@ -48,8 +46,8 @@ main{flex:1;display:flex;gap:6px;min-height:0}
 </head>
 <body>
 <h1 id="date">Loading...</h1>
+<div id="time"></div>
 <div id="warn" class="warn" role="alert" hidden></div>
-<div id="all"></div>
 <main>
   <div id="scroll"><div id="day"></div></div>
   <section id="side" hidden><h2>To do</h2><div id="list"></div><div id="more" aria-hidden="true" hidden>&#8595;</div></section>
@@ -63,6 +61,8 @@ const $ = id => document.getElementById(id);
 const SNAP = 15, FIRST = 6, LAST = 21;           // hours always shown; grows if something is earlier or later
 let S = null, planning = false, view = '', busy = 0, seq = 0, lastOk = Date.now(), problem = '', H = 50, top0 = FIRST, drag = null;
 
+let bot0 = LAST;
+const iso = t => t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');
 const el = (cls, text) => { const e = document.createElement('div'); e.className = cls; if (text != null) e.textContent = text; return e; };
 const clock = m => (S && S.h24 ? String(Math.floor(m/60)).padStart(2,'0') : (Math.floor(m/60)+11)%12+1)+':'+String(m%60).padStart(2,'0');
 const call = (fn, ...args) => new Promise((ok, no) => google.script.run.withSuccessHandler(ok).withFailureHandler(no)[fn](...args));
@@ -148,10 +148,16 @@ function put(e, x) {
 }
 function name(e, t) { const s = document.createElement('span'); s.className = 't'; s.textContent = t.title; e.append(s); for (const l of t.labels||[]) { const g = document.createElement('span'); g.className = 'tag'; g.textContent = l; e.append(g); } }
 
-function fitTitle() {                                        // as wide as the window, but never more than a sixth of its height
+function fitTitle() {                                        // as wide as the window, but never more than an eighth of its height
   const h = $('date'), r = document.createRange(); r.selectNodeContents(h);
   h.style.fontSize = '100px';
-  h.style.fontSize = Math.floor(Math.min((h.clientWidth-1)/r.getBoundingClientRect().width*100, document.body.clientHeight/6))+'px';
+  h.style.fontSize = Math.floor(Math.min((h.clientWidth-1)/r.getBoundingClientRect().width*100, document.body.clientHeight/8))+'px';
+  $('time').style.fontSize = h.style.fontSize; tick();
+}
+function tick() {                                            // the time right now, whichever day is showing
+  if (!S) return;
+  const t = new Date(), s = clock(t.getHours()*60+t.getMinutes())+(S.h24 ? '' : t.getHours() < 12 ? ' am' : ' pm');
+  if ($('time').textContent !== s) $('time').textContent = s;
 }
 function fitNav() {                                          // the bottom words shrink to fit too, but stay small when there is room
   const n = document.querySelector('nav'); n.style.fontSize = '100px';
@@ -166,11 +172,11 @@ function draw() {
   $('bToday').classList.toggle('on', S.date === S.today); $('bTom').classList.toggle('on', S.date === S.tomorrow);
   $('bPlan').classList.toggle('on', planning); $('bPlan').textContent = planning ? 'Done' : 'Plan'; fitNav();
   $('side').hidden = !planning; warn();
-  $('all').replaceChildren(...S.allDay.map(x => { const a = document.createElement('a'); a.textContent = x.title; a.href = x.link; a.target = '_blank'; a.rel = 'noopener'; paint(a, x.color); return a; }));
 
   const items = S.events.map(x => ({...x, ev:1})).concat(S.plan.map(x => ({...x})));
-  top0 = Math.min(FIRST, ...items.map(x => Math.floor(x.s/60)));
-  const bot = Math.min(24, Math.max(LAST, ...items.map(x => Math.ceil(x.e/60))));
+  const hr = S.date === iso(new Date()) ? [new Date().getHours()] : [];    // before 6 the grid starts earlier, so the red line has somewhere to be
+  top0 = Math.min(FIRST, ...hr, ...items.map(x => Math.floor(x.s/60)));
+  const bot = bot0 = Math.min(24, Math.max(LAST, ...items.map(x => Math.ceil(x.e/60))));
   H = Math.max(38, Math.floor(($('scroll').clientHeight-4)/(bot-top0)));
   columns(items);
   const box = $('day'); box.replaceChildren(); box.style.height = (bot-top0)*H+2+'px';
@@ -206,8 +212,10 @@ function rest() {
 }
 function now() {
   const old = $('now'); if (old) old.remove();
-  const t = new Date(), k = t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');
-  if (!S || S.date !== k) return;
+  const t = new Date(), h = t.getHours();
+  if (!S || S.date !== iso(t)) return;
+  if (h < top0) { draw(); return; }
+  if (h >= bot0) return;                                    // the day is over: no line, and the board goes back to the top
   const n = document.createElement('div'); n.id = 'now'; n.style.top = ((t.getHours()*60+t.getMinutes())/60-top0)*H+'px'; $('day').append(n);
 }
 
@@ -297,7 +305,13 @@ $('bRef').onclick = () => { $('date').textContent = 'Checking...'; load().then(d
 addEventListener('resize', () => { if (!drag) draw(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 setInterval(() => { if (!drag && !busy && !document.hidden) load(); }, 120000);
-setInterval(() => { if (!drag) { now(); rest(); warn(); } }, 30000);
+setInterval(tick, 2000);
+setInterval(() => {
+  if (Date.now()-touched > 120000) {                         // a click let go outside the tile never reports back, so give up on it
+    pan = null; if (drag) drop({pointerId: drag.id}, true);
+  }
+  if (!drag) { now(); rest(); warn(); }
+}, 30000);
 // Google's wrapper can be wider than a narrow tile. Fit the board to the part that can actually be seen.
 const fit = new IntersectionObserver(([x]) => {
   const w = x.intersectionRect.width, h = x.intersectionRect.height;
